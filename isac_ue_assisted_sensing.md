@@ -13,9 +13,9 @@ UE-assisted sensing transitions the network from a traditional **monostatic rada
                        ^        \
                       /          \ (Reflected Echo)
     (Direct Path /   /            v
-     Dual Waveform) /          +------+
-                  /            |  UE  | (Receiver / Processing Node)
-                 /             +------+
+     Dual Waveform) /           +------+
+                   /            |  UE  | (Receiver / Processing Node)
+                  /             +------+
           +-------+                |
           |  gNB  |================+ (Control, Sync, & Reporting)
           +-------+
