@@ -71,3 +71,208 @@ From a protocol and network management standpoint, the integration requires upda
 4. **Signaling Overhead vs. Sensing Accuracy:**
    * *The Problem:* Streaming complete delay-Doppler metrics from dozens of UEs quickly saturates the uplink communication channels, starving standard data services.
    * *Remediation:* Utilizing **Compressed Sensing (CS)** algorithms and sparse reporting profiles, where UEs only upload deviations or updates that cross specific metric thresholds.
+
+
+# 6G Network-Based Sensing with UE Assistance: Integrated Signaling & Architecture Design
+
+This document details the architectural, programmatic, and physical layer frameworks required to extend **6G Network-Based (Monostatic/Bistatic) Sensing** by incorporating **User Equipment (UE) Assistance Information**. By transforming standalone gNB radar architectures into distributed, cooperative **Multistatic ISAC Systems**, this design dramatically mitigates line-of-sight blockage, eliminates monostatic self-interference, and optimizes spatial diversity.
+
+---
+
+## 1. High-Level Architectural Flow
+
+The system framework dynamically balances traditional communication throughput with distributed radar functionalities. The lifecycle comprises four distinct operational phases:
+
+```
++------------------+     1. Trigger Request (RRC)     +------------------+
+|                  | -------------------------------> |                  |
+|                  |     2. Dynamic Schedule (DCI)    |                  |
+|  6G gNB Anchor   | -------------------------------> |  Assisting UE    |
+|   (TX/RX Node)   |     3. Waveform Reflection       |   (Sensing Node) |
+|                  | . . . . . . . (Target) . . . . > |                  |
+|                  |     4. Report Delivery (UCI)     |                  |
+|                  | <------------------------------- |                  |
++------------------+                                  +------------------+
+```
+
+1. **Sensing Configuration & Triggering (L3 RRC):** The gNB assesses environmental gaps, identifies candidate assisting UEs based on location/battery profiles, and pushes sensing measurement configurations.
+2. **Dynamic Resource Scheduling (L2 MAC-CE / L1 DCI):** The gNB schedules dedicated Downlink (DL) sensing slots or Uplink (UL) reference signal tracking slots with microsecond-level agility.
+3. **Waveform Transmission & Target Interaction (L1 Physical):** The gNB transmits optimized dual-function ISAC waveforms. The signals strike the passive target, scattering echoes toward the assisting UE.
+4. **Assistance Feature Extraction & Reporting (L1/L2 Uplink):** The UE captures the reflections, executes local edge-processing (e.g., clutter suppression, time-frequency filtering), and transmits derived assistance parameters back to the gNB.
+
+---
+
+## 2. Layer 3 (L3) RRC Management & Configuration
+
+Layer 3 governs the session lifecycle, admission control, and long-term semi-static resource configuration via the **Radio Resource Control (RRC)** protocol.
+
+### 2.1 RRC Information Element (IE) Extensions
+To orchestrate UE-assisted sensing, standard 6G RRC configurations are extended to include the `SensingAssistanceConfig` Information Element. This structure outlines the required measurement quantities, target windows, and reporting thresholds.
+
+```asn
+SensingAssistanceConfig-r26 ::= SEQUENCE {
+    sensingSessionID             INTEGER (0..255),
+    sensingMode                  ENUMERATED {downlink-passive, uplink-active, bistatic-cross},
+    targetSearchWindow           SEQUENCE {
+        expectedRangeMin         INTEGER (0..1000),  -- in meters
+        expectedRangeMax         INTEGER (0..1000),  -- in meters
+        expectedDopplerMax       INTEGER (0..500)    -- in m/s
+    },
+    reportingGranularity         ENUMERATED {raw-csi, compressed-ddm, state-vector},
+    reportingTriggerCriteria     CHOICE {
+        periodic                 SEQUENCE { periodicity INTEGER (10..640) }, -- in ms
+        eventTriggered           SEQUENCE {
+            rangeThresholdDelta  INTEGER (1..50),    -- Minimum target movement to trigger
+            snrThresholdMin      INTEGER (-20..30)   -- Minimum SNR to qualify valid echo
+        }
+    },
+    clutterMitigationProfile     ENUMERATED {static-subtraction, doppler-gating, null-steering}
+}
+```
+
+### 2.2 Control Plane Call Flow (Configuration & Setup)
+The signaling orchestration below establishes the sensing session, exchanges node capability metrics, and arms the lower layers for active tracking.
+
+```
+  UE (Assisting Node)                                      gNB (Sensing Anchor)
+       |                                                             |
+       | <------------ 1. UE Capability Enquiry (ISAC) ------------- |
+       |               (Queries UE radar capabilities)               |
+       |                                                             |
+       | ------------ 2. UE Capability Information --------------> |
+       |               (Reports: Rx antennas, max FFT size,          |
+       |                processing latency, power limits)            |
+       |                                                             |
+       | <---------- 3. RRCReconfiguration (Sensing) ---------------- |
+       |               (Delivers SensingAssistanceConfig IE,         |
+       |                defines measurement window & report types)   |
+       |                                                             |
+       | ----------- 4. RRCReconfigurationComplete -----------------> |
+       |               (Acknowledges session initialization)         |
+       |                                                             |
+```
+
+---
+
+## 3. Layer 2 (L2) MAC Control & Scheduling Architecture
+
+Layer 2 bridges long-term LRC configurations with fast L1 slot schedules. It manages fast activation, deactivation, and beam orientation adjustments via **MAC Control Elements (MAC-CE)**.
+
+### 3.1 MAC-CE Frame Formats for Sensing Activation
+When the gNB detects a tracking gap or a rapid physical security trigger, it avoids slow RRC cycles and uses a fast MAC-CE to instantly command the UE to open its sensing receiver window.
+
+```
+ 0                   1                   2                   3
+ 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+|A/D| Reserved  |       Sensing Session ID                      |
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+|                 Sensing Reference Signal ID                   |
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+|  Spatial Relation Info (Rx Beam Index / Panel Activation)      |
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+```
+*   **A/D (1 bit):** Activation or Deactivation flag (1 = Activate sensing window, 0 = Stand down).
+*   **Sensing Session ID (7 bits):** Maps to the parameters set by the L3 RRC structure.
+*   **Sensing Reference Signal ID (8 bits):** Explicitly links the window to a scheduled physical waveform pattern (e.g., customized PRS or advanced SRS patterns).
+*   **Spatial Relation Info (16 bits):** Directs the UE's internal phased arrays to form a specific spatial reception beam toward the predicted reflection zone rather than the gNB direct path.
+
+---
+
+## 4. Layer 1 (L1) Physical Signaling & Resource Grid
+
+Layer 1 handles microseconds-level resource allocation, physical waveform adjustments, and the high-speed extraction of echo parameters.
+
+### 4.1 Downlink Control Information (DCI) Format Extension
+The gNB orchestrates fast, slot-by-slot coordination using a dedicated **DCI Format (e.g., DCI Format 4_0)** within the Physical Downlink Control Channel (PDCCH). This synchronization prevents the UE from mistaking target echo delays for standard data path multipath delays.
+
+| Field | Bitwidth | Functional Description |
+| :--- | :--- | :--- |
+| **Sensing Block Indicator** | 1 bit | Toggles the active slot as a dual-purpose ISAC transmission block. |
+| **Waveform Mutex Mask** | 2 bits | Defines subcarriers muted for data to provide zero-power interference barriers for echo detection. |
+| **Bistatic Delay Offset ($	au_{0}$)**| 6 bits | Provides the direct-path cross-link time-of-flight estimation for strict gNB-UE clock synchronization. |
+| **Feedback Resource Assignment** | 5 bits | Designates exact PUCCH slots/codes for fast parameter reporting. |
+
+### 4.2 Uplink Control Information (UCI) Reporting
+Once the UE samples the physical echo, it maps the parsed parameters directly into a high-speed **Physical Uplink Control Channel (PUCCH)** frame or piggybacks it onto a scheduled **Physical Uplink Shared Channel (PUSCH)** burst.
+
+```
+ 0                   1                   2                   3
+ 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+|       Target Delay Metric (Tau_i) - Range Vector              |
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+|    Target Doppler Metric (f_D,i)      |  Target AoA / AoD    |
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+|  Amplitude / RCS Estimate ($lpha_i$) | Confidence Metric (Q)|
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+```
+*   **Target Delay Metric ($	au_i$):** Represents the measured bistatic time-of-flight delta.
+*   **Target Doppler Metric ($f_{D,i}$):** Tracks frequency shifts caused by target motion relative to the UE vector.
+*   **Target AoA / AoD:** Quantifies the angle of arrival of the echo reflection relative to the UE's local coordinate system.
+*   **Confidence Metric (Q):** A 4-bit reliability score based on the processed Signal-to-Noise Ratio (SNR) after clutter cancellation.
+
+---
+
+## 5. Physical Layer Core Signal Processing System
+
+The physical layer uses an adapted **Orthogonal Frequency Division Multiplexing (OFDM)** structure, ensuring that the same radio frame serves communication payloads and active environmental radar functionality simultaneously.
+
+### 5.1 Mathematical System Model
+The gNB transmits a continuous string of dual-purpose symbols over $N$ subcarriers and $M$ OFDM symbols. The baseband signal model is represented as:
+
+$$s(t) = \sum_{m=0}^{M-1} \sum_{n=0}^{N-1} d(n,m) e^{j 2 \pi n \Delta f (t - m T_0)} rect\left(rac{t - m T_0}{T_0}
+ight)$$
+
+Where:
+* $d(n,m)$ is the complex data symbol modulated onto subcarrier $n$ during symbol index $m$.
+* $\Delta f$ is the subcarrier spacing.
+* $T_0$ is the total symbol duration (including the cyclic prefix).
+
+When this waveform strikes a moving target and scatters toward the assisting UE, the raw signal received at the UE array ($y(t)$) contains both the high-energy Direct Path Line-of-Sight ($H_{	ext{Direct}}$) and the low-energy Target Scattered Reflection ($H_{	ext{Target}}$):
+
+$$y(t) = H_{	ext{Direct}} \cdot s(t - 	au_0) + lpha \cdot s(t - 	au_{	ext{bistatic}}) e^{j 2 \pi f_D t} + z(t)$$
+
+Where:
+* $	au_0$ is the direct gNB-to-UE propagation time (known via synchronization loops).
+* $lpha$ is the complex path attenuation incorporating the target's **Radar Cross Section (RCS)**.
+* $	au_{	ext{bistatic}}$ is the total bistatic time delay ($	ext{Distance}_{	ext{gNB-to-Target}} + 	ext{Distance}_{	ext{Target-to-UE}}$ divided by the speed of light).
+* $f_D$ is the induced bistatic Doppler shift.
+* $z(t)$ represents additive white Gaussian noise (AWGN) combined with environmental clutter.
+
+### 5.2 Signal Extraction Workflow at the UE
+To construct the actionable parameter matrices reported in the UCI, the UE implements a multi-stage DSP chain:
+
+```
+    Raw IQ Samples (Rx) 
+            │
+            ▼
+┌───────────────────────┐
+│ Clutter Cancellation  │ ──► Subtracts known Direct Path via reference symbol
+└───────────────────────┘     cross-correlation or spatial nulling.
+            │
+            ▼
+┌───────────────────────┐
+│ Element-Wise Division │ ──► Divides received symbols by known communication matrix:
+└───────────────────────┘     H(n,m) = Y(n,m) / d(n,m). Extracts pure channel matrix.
+            │
+            ▼
+┌───────────────────────┐
+│     1D-FFT (Range)    │ ──► Transforms along the subcarrier axis (n) 
+└───────────────────────┘     to isolate the bistatic delay peaks.
+            │
+            ▼
+┌───────────────────────┐
+│    2D-FFT (Doppler)   │ ──► Transforms along the symbol axis (m) 
+└───────────────────────┘     to extract target velocity components.
+            │
+            ▼
+┌───────────────────────┐
+│  Spatial Angle (MUSIC)│ ──► Computes Eigen-decomposition across the antenna matrix
+└───────────────────────┘     to determine target Angle of Arrival (AoA).
+            │
+            ▼
+    Assistance Metric Extraction (To L2/L1 Reporting Loops)
+```
+
+Through this layered architecture, the 6G network leverages distributed UEs as dynamic sensing arrays, eliminating blind spots and maximizing localization precision across the environment.
