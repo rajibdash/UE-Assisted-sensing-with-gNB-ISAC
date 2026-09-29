@@ -12,3 +12,7 @@ End-to-end sensing architecture, extended with assisting UEs
   measurements, where each sensing measurement uses a set of base stations that are likely to have LoS of the same geographical area. Hence, for geographically
   larger target sensing areas, the RAN will have to break the request down into multiple measurements, each executed using a set of base stations in any of the
   above-mentioned sensing modes (as decided by the RAN).
+
+
+### References
+* https://www.ericsson.com/en/blog/2026/6/sensing-architecture-in-6g-when-using-assisting-ues
