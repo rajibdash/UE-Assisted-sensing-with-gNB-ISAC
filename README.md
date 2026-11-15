@@ -1,6 +1,8 @@
 # UE Assisted sensing with gNB (ISAC)
 End-to-end sensing architecture, extended with assisting UEs
 
+The detailed technical overview is in [docs/isac_ue_assisted_sensing.md](docs/isac_ue_assisted_sensing.md). Supporting diagrams are in [`assets/diagrams/`](assets/diagrams/), and reference papers are in [`docs/references/`](docs/references/). See [REPOSITORY_STRUCTURE.md](REPOSITORY_STRUCTURE.md) for the repository tree.
+
 **Note:** that the cellular industry also talks about UE-based sensing. 
 * This is when the UE is in control of sensing, in UE mono-static sensing, or possibly in collaboration with other UEs (UE-UE bi- or multi-static sensing).
 
